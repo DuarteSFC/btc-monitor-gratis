@@ -1,4 +1,3 @@
-import {fromEvents} from "./tactical_candidate.mjs";
 import {fastReport} from "./fast_tactical.mjs";
 import {sendAlert} from "./telegram_delivery.mjs";
 import {readFile,writeFile,mkdir,rename} from "node:fs/promises";
@@ -7,9 +6,10 @@ const file=".fast-state/state.json";
 const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
 const snapshot=await fastReport();
 const now=Date.now();
-const valid=snapshot.status.pricesFreshAndCoherent&&snapshot.status.shortIndicatorsComputed&&
+const valid=snapshot.status.pricesFreshAndCoherent&&
   ["BTCUSD","BTCUSDT"].every(p=>{const age=now-Date.parse(snapshot.prices[p]?.data?.tradeUtc);return age>=0&&age<60000;});
-if(!valid){console.log("No valid fresh market data; no alerts.");process.exit(0);}
+if(!valid){console.error("Coverage failure: fresh coherent market quotes unavailable; no alerts.");process.exit(1);}
+if(snapshot.status.frameCoverage&&Object.values(snapshot.status.frameCoverage).some(x=>!x))console.warn("Partial frame coverage: "+JSON.stringify(snapshot.status.frameCoverage)+"; valid independent events remain eligible.");
 if(!active){console.log("Dry run: market valid; Telegram disabled; no messages sent.");process.exit(0);}
 if(!token||!chat){console.error("Telegram credentials not configured; alert delivery unavailable.");process.exit(1);}
 let state={sent:[],lastByType:{}};
@@ -20,8 +20,8 @@ const labels={support_loss:"Pérdida de soporte",breakout:"Ruptura alcista",swee
 const fmt=x=>Number(x).toLocaleString("es-ES",{maximumFractionDigits:2});
 const localTime=x=>new Date(x).toLocaleString("es-ES",{timeZone:"Europe/Madrid",hour12:false});
 const market=snapshot.prices.BTCUSDT.data.price;
-const candidates=process.env.BTC_CANDIDATES_VALIDATED==="true"?fromEvents(snapshot.events,now,5,2).filter(c=>Math.abs(market-c.entry)<=0.15*(c.entry-c.stop)).map(c=>({...c,type:"candidate"})):[];
-const prealerts=process.env.BTC_EARLY_PREALERTS==="true"?(snapshot.prealerts??[]).map(e=>({...e,pattern:e.type,type:"prealert"})):[];
+const candidates=[]; // Deliberately hard-disabled, independent of environment flags.
+const prealerts=[]; // Experimental events must never be delivered.
 const selected=new Map();
 for(const e of prealerts.sort((a,b)=>Date.parse(b.closedUtc)-Date.parse(a.closedUtc))){const key=e.pattern;const age=now-Date.parse(e.closedUtc);const prev=state.lastByType[key];if(age<0||age>300000||seen.has(e.id)||selected.has(key))continue;if(prev&&now-prev.time<300000&&Math.abs(e.level-prev.level)/market<.002)continue;selected.set(key,e);}
 const recent=[...snapshot.events,...candidates,...selected.values()].filter(e=>{
@@ -35,8 +35,8 @@ function format(e){
  if(e.type==="prealert")return "BTC · PREALERTA EXPERIMENTAL (no entrada)\n"+time+"\n"+({early_reversal:"Reversión temprana",sweep_recovery:"Barrido y recuperación",compression:"Compresión",continuation:"Continuación"}[e.pattern]??e.pattern)+"\nNivel de observación "+fmt(e.level)+" | invalidación estructural "+fmt(e.invalidation)+" | cierre "+fmt(e.close)+" | volumen "+fmt(e.volumeVs20)+"x\nFuente: "+e.source+"\nNo es una recomendación de compra. Vigilar confirmación del patrón; descartar si pierde la invalidación.";
  if(e.type==="candidate")return "🟢 BTC · Candidato LONG táctico (hipotético)\n"+time+"\nEntrada "+fmt(e.entry)+" | Stop "+fmt(e.stop)+" | Objetivo "+fmt(e.target)+"\nB/R neto estimado "+fmt(e.rr)+":1 (costes supuestos: 0,05% comisión + 0,02% deslizamiento por lado).\nAcción: validar costes, estructura y riesgo agregado; no perseguir.";
  const age=now-Date.parse(e.closedUtc);
- const title=e.type==="support_loss"?"🔴 BTC · Pérdida de soporte":"🟡 BTC · Movimiento relevante";
- return title+"\n"+time+(age>1200000?" · RETROSPECTIVO":"")+"\n"+labels[e.type]+" · "+(e.scope==="local"?"nivel local":"estructura/impulso")+"\nNivel "+fmt(e.level)+" | cierre "+fmt(e.close)+" | volumen "+fmt(e.volumeVs20)+"x\nFuente: "+e.source+"\nAcción: "+(e.type==="support_loss"?"No abrir long sobre soporte perdido.":"Vigilar confirmación o retroceso; no entrar todavía.");
+ const title=e.type==="support_loss"?"🔴 BTC · Pérdida de soporte":e.scope==="early_acceleration"?"🟡 BTC · Aceleración compradora temprana":"🟡 BTC · Movimiento relevante";
+ return title+"\n"+time+(age>1200000?" · RETROSPECTIVO":"")+"\n"+labels[e.type]+" · "+(e.scope==="local"?"nivel local":"estructura/impulso")+"\nNivel "+fmt(e.level)+" | cierre "+fmt(e.close)+" | volumen "+fmt(e.volumeVs20)+"x"+(e.scope==="early_acceleration"?" | avance "+fmt(e.bodyVsAtr)+" ATR | mínimo del episodio "+fmt(e.low)+" | máximo "+fmt(e.high):"")+"\nFuente: "+e.source+"\nAcción: "+(e.type==="support_loss"?"No abrir long sobre soporte perdido.":"Vigilar confirmación o retroceso; no entrar todavía.");
 }
 async function persist(){
  state.sent=[...seen].slice(-500);

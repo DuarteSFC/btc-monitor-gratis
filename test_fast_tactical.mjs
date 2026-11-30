@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {detectEvents,fastReport} from "./fast_tactical.mjs";
+import {detectEvents,fastReport,scanEarly} from "./fast_tactical.mjs";
 const ms=300000,now=Date.UTC(2020,10,25,18,0);
 const base=Array.from({length:240},(_,i)=>({t:now-(240-i)*ms,o:60000,h:60030,l:59970,c:60000,v:10}));
 const event=(patch)=>detectEvents([...base.slice(0,-1),{...base.at(-1),...patch}],"5M","mock",now);
@@ -12,7 +12,7 @@ const mock=async url=>{
   if(url.includes("market/ticker?"))return {code:"0",data:[{instId:"BTC-USDT",last:"60000",ts:String(now-1000)}]};
   if(url.includes("BTC-USD/ticker"))return {price:"60000",time:new Date(now-1000).toISOString()};
   if(url.includes("market/candles?")){
-    const gran=new URL(url).searchParams.get("bar"),interval=gran==="1m"?60000:gran==="5m"?300000:gran==="15m"?900000:0;
+    const gran=new URL(url).searchParams.get("bar"),interval=gran==="1m"?60000:gran==="5m"?300000:gran==="15m"?900000:gran==="1H"?3600000:0;
     assert.ok(interval);
     return {code:"0",data:Array.from({length:300},(_,i)=>[String(now-(i+1)*interval),"60000","60030","59970","60000","10","0","0","1"])};
   }
@@ -40,7 +40,24 @@ assert.equal(result.timeframes["1M"].recentClosed.length,120);
 assert.equal(result.prealerts.length,0);
 
 assert.equal(result.version,"2.0.0");
-assert.equal(result.featureVersion,"2.1.0");
+assert.equal(result.featureVersion,"2.2.0");
 assert.equal(result.experimentalPrealertsEnabled,false);
 assert.equal(result.experimental.classification,"research_only_not_entry");
 assert.deepEqual(stale.experimental.prealerts,[]);
+
+assert.deepEqual(result.experimental.prealerts,[]);
+assert.equal(result.status.frameCoverage["1H"],true);
+const min=60000;
+const minute=Array.from({length:60},(_,i)=>({t:now-(60-i)*min,o:60000,h:60030,l:59970,c:60000,v:10}));
+const one=minute.map((b,i)=>i===59?{...b,o:60000,h:60130,l:59990,c:60120,v:50}:b);
+const oneScan=scanEarly(one,"mock",now);
+assert.ok(oneScan.raw.some(e=>e.frame==="1M"&&e.volumeVs20===5&&e.bodyVsAtr===2));
+const three=minute.map((b,i)=>i>=57?{...b,o:60000+(i-57)*40,h:60045+(i-57)*40,l:59995+(i-57)*40,c:60040+(i-57)*40,v:16}:b);
+assert.ok(scanEarly(three,"mock",now).raw.some(e=>e.frame==="3M"&&e.close===60120));
+assert.ok(!scanEarly(one.map((b,i)=>i===58?{...b,t:b.t-60000}:b),"mock",now).raw.some(e=>e.closedUtc===new Date(now).toISOString()));
+assert.ok(!scanEarly(one,"mock",now-1).raw.some(e=>e.closedUtc===new Date(now).toISOString()));
+assert.equal(scanEarly(minute,"mock",now).raw.length,0);
+const hour=Array.from({length:60},(_,i)=>({t:now-(60-i)*3600000,o:60000,h:60030,l:59970,c:60000,v:10}));
+assert.equal(detectEvents([...hour.slice(0,-1),{...hour.at(-1),o:60000,h:60080,l:59995,c:60070,v:15}],"1H","mock",now,0).length,0);
+assert.equal(detectEvents([...hour.slice(0,-1),{...hour.at(-1),o:60000,h:60080,l:59995,c:60070,v:21}],"1H","mock",now,0)[0].type,"breakout");
+console.log("OK: early 1M/3M, no lookahead, gap rejection, 1H threshold, experimental gates.");
