@@ -15,7 +15,7 @@ try{
  }`);
  await writeFile(join(dir,"mock.mjs"),`import assert from "node:assert/strict";import {appendFile} from "node:fs/promises";let calls=0;
  globalThis.fetch=async (url,opts)=>{assert.equal(url,"https://api.telegram.org/botFAKE/sendMessage");const body=JSON.parse(opts.body);assert.equal(body.chat_id,"FAKE");assert.ok(body.text.length<=4096);calls++;if(process.env.FAIL_SECOND==="true"&&calls===2)return {ok:false};await appendFile("messages.jsonl",JSON.stringify(body.text)+"\\n");return {ok:true,json:async()=>({ok:true})};};`);
- const env={...process.env,BTC_FAST_ALERTS:"true",BTC_CANDIDATES_VALIDATED:"false",BTC_EARLY_PREALERTS:"false",TELEGRAM_BOT_TOKEN:"FAKE",TELEGRAM_CHAT_ID:"FAKE"};
+ const env={...process.env,BTC_FAST_ALERTS:"true",BTC_CANDIDATES_VALIDATED:"true",BTC_EARLY_PREALERTS:"true",TELEGRAM_BOT_TOKEN:"FAKE",TELEGRAM_CHAT_ID:"FAKE"};
  const run=fail=>spawnSync(process.execPath,["--import","./mock.mjs","fast_notify.mjs"],{cwd:dir,env:{...env,FAIL_SECOND:String(fail)},encoding:"utf8"});
  const a=run(true);assert.equal(a.status,1,a.stderr);
  const b=run(false);assert.equal(b.status,0,b.stderr);
