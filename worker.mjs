@@ -191,10 +191,14 @@ export async function report(now=Date.now(),request=json){
   const priceOk=discrepancy!==null&&discrepancy<=SETTINGS.maxPriceGapPct&&freshAtOutput(usdt)&&freshAtOutput(usd);
   const technicalOk=Object.values(timeframes).every(z=>Number.isFinite(z.rsi14)&&Number.isFinite(z.atr14)&&Number.isFinite(z.ema200)&&Number.isFinite(z.macd12_26_9?.histogram));
   const context=await contextPromise;
-  const contextComplete=Object.values(context.coverage).every(Boolean);
+  const publicContextMissing=Object.entries(context.coverage).filter(([,covered])=>!covered).map(([field])=>field);
+  const contextComplete=publicContextMissing.length===0;
   return {engine:"BTC Public Data Gate",version:"1.1.0",generatedUtc:iso(now),completedUtc:iso(completedAt),
-    status:{pricesFreshAndCoherent:priceOk,technicalIndicatorsComputed:technicalOk,contextComplete,eligibleForEntrySignal:false,
-      reason:!priceOk?"no_fresh_prices":!technicalOk?"missing_valid_ohlcv":"no_QF_and_incomplete_context"},
+    status:{pricesFreshAndCoherent:priceOk,technicalIndicatorsComputed:technicalOk,
+      contextComplete,publicContextComplete:contextComplete,publicContextMissing,quantfuryConnected:false,
+      eligibleForEntrySignal:false,
+      reason:!priceOk?"no_fresh_prices":!technicalOk?"missing_valid_ohlcv":
+        !contextComplete?"public_context_incomplete":"public_context_complete"},
     prices:{BTCUSDT:usdt,BTCUSD:usd,discrepancyPct:discrepancy},timeframes,
     derivatives:await derivatives(now,request),context,
     additionalContext:{quantfury:"private_unconnected_requires_fresh_user_snapshot"},

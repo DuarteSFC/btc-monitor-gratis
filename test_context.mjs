@@ -50,6 +50,19 @@ const liqBackup=await getLiquidations(now,async(url)=>{
   return fixtures.xoomar;
 });
 assert.equal(liqBackup.data.source,"XOOMAR");
+assert.equal(liqBackup.data.exchangeIds,null);
+assert.match(liqBackup.data.coverage,/unverified/);
+assert.deepEqual(liq.data.exchangeIds,["binance-futures"]);
+const expanded=await getLiquidations(now,async()=>({...fixtures.marketlight,bySymbol:[{
+  ...fixtures.marketlight.bySymbol[0],byExchange:{"another-provider":{long:1000000,short:2000000}}
+}]}));
+assert.deepEqual(expanded.data.exchangeIds,["another-provider"]);
+assert.match(expanded.data.coverage,/another-provider/);
+const malformed=await getLiquidations(now,async()=>({...fixtures.marketlight,bySymbol:[{
+  ...fixtures.marketlight.bySymbol[0],byExchange:{"binance-futures":{long:1000000,short:null}}
+}]}));
+assert.equal(malformed.data.exchangeIds,null);
+assert.equal(malformed.data.totalUsd,3000000);
 const liqStale=await getLiquidations(now,async(url)=>{
   return url.includes("marketlight")?
     {...fixtures.marketlight,toMs:now-2000000,fromMs:now-86400000-2000000}:

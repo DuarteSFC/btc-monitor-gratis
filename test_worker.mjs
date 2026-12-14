@@ -44,3 +44,43 @@ assert.equal(fail.data,null);
 assert.equal(fail.attempts.length,3);
 console.log("OK: price freshness, fallback A/B/C, complete 1H/4H/1D, RSI, MACD, EMA, ATR and trade gate disabled without QF.");
 console.log("These are MOCK tests. Live API access is tested separately.");
+
+// Exercise the actual /api/cycle and /api/report handlers with deterministic public fixtures.
+const {GET:cycleGET}=await import("./api/cycle.mjs");
+const {GET:reportGET}=await import("./api/report.mjs");
+const {assertPublicContract}=await import("./contract_assertions.mjs");
+const realNow=Date.now, realFetch=globalThis.fetch;
+try{
+  Date.now=()=>now;
+  for(const scenario of ["full","missing_sopr","missing_price","missing_ohlcv","unknown_breakdown"]){
+    globalThis.fetch=async input=>{
+      const url=String(input); let j;
+      if(url.includes("tftc"))j={latestSession:{date:"2026-11-20",netFlowUsd:1}};
+      else if(url.includes("bitcoincreditstack")&&scenario!=="missing_sopr")
+        j={date:"2026-11-21",computed_at:"2026-11-22T01:00Z",mvrv:1.13,realised_price_usd:53200,sopr:1.02};
+      else if(url.includes("marketlight")){
+        const byExchange={"binance-futures":{long:40,short:8},"bybit-perp":{long:10,short:3},
+          "okx-swap":{long:5,short:2},"gate-futures":{long:37,short:1}};
+        if(scenario==="unknown_breakdown")delete byExchange["gate-futures"];
+        j={fromMs:now-86400000-10000,toMs:now-10000,bySymbol:[{symbol:"BTCUSDT",long:92,short:14,total:106,byExchange}]};
+      } else if(scenario==="missing_price"&&url.includes("ticker"))return new Response(null,{status:503});
+      else if(scenario==="missing_ohlcv"&&url.includes("market/candles?"))return new Response(null,{status:503});
+      else try{j=await mock(url);}catch{return new Response(null,{status:503});}
+      return Response.json(j);
+    };
+    for(const [name,get] of [["cycle",cycleGET],["report",reportGET]]){
+      const response=await get(new Request("https://test.invalid/api/"+name));
+      assert.equal(response.status,200);
+      const body=await response.json();
+      assert.equal(body.status.contextComplete,scenario!=="missing_sopr");
+      assert.equal(body.status.pricesFreshAndCoherent,scenario!=="missing_price");
+      assert.equal(body.status.technicalIndicatorsComputed,scenario!=="missing_ohlcv");
+      assertPublicContract(body);
+      const liq=body.context.liquidations.data;
+      if(scenario==="unknown_breakdown")assert.equal(liq.exchangeIds,null);
+      else {assert.ok(liq.exchangeIds.includes("gate-futures"));assert.match(liq.coverage,/Gate Futures/);}
+      assert.equal(liq.totalUsd,106);
+    }
+  }
+}finally{Date.now=realNow;globalThis.fetch=realFetch;}
+console.log("PASS: public contract and liquidation breakdown at both HTTP entry points (five scenarios).");
