@@ -92,6 +92,23 @@ export async function getOnchain(now=Date.now(),request=req){
       crossCheckDate:primary.date}:null;
   return {data:primary,secondary:{mvrv,realized},crossCheck:mismatch,attempts};
 }
+const exchangeLabels=new Map([
+  ["binance-futures","Binance Futures"],["bybit-perp","Bybit Perp"],
+  ["okx-swap","OKX SWAP"],["gate-futures","Gate Futures"],
+]);
+const unverifiedCoverage="Reported BTCUSDT liquidations; exchange coverage unverified (not all-market)";
+function liquidationCoverage(breakdown,long,short){
+  const entries=breakdown&&typeof breakdown==="object"&&!Array.isArray(breakdown)?Object.entries(breakdown):[];
+  const validAmount=x=>(typeof x==="number"||typeof x==="string"&&x.trim()!=="")&&finite(x)&&n(x)>=0;
+  const valid=entries.length>0&&entries.every(([id,row])=>id.trim()&&validAmount(row?.long)&&validAmount(row?.short));
+  const reconciles=(field,amount)=>Math.abs(entries.reduce((sum,[,row])=>sum+n(row[field]),0)-amount)
+    <=Math.max(1,amount*0.000001);
+  if(!valid||!reconciles("long",long)||!reconciles("short",short))
+    return {exchangeIds:null,exchangeLabels:null,coverage:unverifiedCoverage};
+  const exchangeIds=entries.map(([id])=>id).sort();
+  const labels=exchangeIds.map(id=>exchangeLabels.get(id)||id);
+  return {exchangeIds,exchangeLabels:labels,coverage:"Reported BTCUSDT liquidations: "+labels.join(" / ")+" (not all-market)"};
+}
 function liquidateMarketlight(j,now){
   if(!finite(j.toMs)||now-n(j.toMs)>600000||now-n(j.toMs)<-60000)throw Error("Marketlight_stale");
   if(!finite(j.fromMs)||Math.abs(n(j.toMs)-n(j.fromMs)-86400000)>3600000)throw Error("Marketlight_wrong_window");
@@ -101,7 +118,7 @@ function liquidateMarketlight(j,now){
   if(Math.abs(total-n(b.total))>Math.max(10,total*0.01))throw Error("Marketlight_sum_mismatch");
   return {windowStartUtc:iso(n(j.fromMs)),windowEndUtc:iso(n(j.toMs)),symbol:"BTCUSDT",
     longUsd:n(b.long),shortUsd:n(b.short),totalUsd:total,exchangeBreakdown:b.byExchange||null,
-    coverage:"Reported BTCUSDT liquidations, Binance Futures / Bybit Perp / OKX SWAP only",
+    ...liquidationCoverage(b.byExchange,n(b.long),n(b.short)),
     source:"Marketlight",sourceUrl:SRC.liquidations};
 }
 function liquidateXoomar(j,now){
@@ -113,7 +130,7 @@ function liquidateXoomar(j,now){
   if(Math.abs(total-n(b.totalUsd))>Math.max(10,total*0.01))throw Error("Xoomar_sum_mismatch");
   return {windowStartUtc:iso(ts-86400000),windowEndUtc:iso(ts),symbol:"BTCUSDT",
     longUsd:n(b.longUsd),shortUsd:n(b.shortUsd),totalUsd:total,
-    exchangeBreakdown:null,coverage:"Reported BTC liquidations, OKX / Gate.io / HTX; excludes other exchanges",
+    exchangeBreakdown:null,...liquidationCoverage(null,n(b.longUsd),n(b.shortUsd)),
     source:"XOOMAR",sourceUrl:SRC.liquidationsFallback};
 }
 export async function getLiquidations(now=Date.now(),request=req){

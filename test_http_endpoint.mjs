@@ -1,3 +1,4 @@
+import {assertPublicContract} from "./contract_assertions.mjs";
 const base=process.env.BTC_MONITOR_URL||"https://btc-monitor-gratis.vercel.app";
 const u=new URL(base);if(u.protocol!=="https:")throw Error("HTTPS required");
 const now=Date.now();
@@ -11,6 +12,9 @@ async function get(path){
 const health=await get("/api/health");
 if(health.body.ok!==true)throw Error("health_check_failed");
 const {body:r,headers}=await get("/api/report");
+assertPublicContract(r);
+const {body:cycle}=await get("/api/cycle");
+assertPublicContract(cycle);
 const age=Date.now()-Date.parse(r.generatedUtc);
 const completedAge=Date.now()-Date.parse(r.completedUtc);
 if(!Number.isFinite(age)||age>150000||age< -10000)throw Error("REPORT_STALE "+age);
