@@ -24,9 +24,16 @@ const candidates=[]; // Deliberately hard-disabled, independent of environment f
 const prealerts=[]; // Experimental events must never be delivered.
 const selected=new Map();
 for(const e of prealerts.sort((a,b)=>Date.parse(b.closedUtc)-Date.parse(a.closedUtc))){const key=e.pattern;const age=now-Date.parse(e.closedUtc);const prev=state.lastByType[key];if(age<0||age>300000||seen.has(e.id)||selected.has(key))continue;if(prev&&now-prev.time<300000&&Math.abs(e.level-prev.level)/market<.002)continue;selected.set(key,e);}
+function telegramImportant(e){
+  return (e.type==="support_loss"||e.type==="breakout")
+    && (e.frame==="15M"||e.frame==="1H")
+    && e.scope==="20_candles"
+    && Number.isFinite(e.close) && Number.isFinite(e.level)
+    && (e.type==="support_loss"?e.close<e.level:e.close>e.level);
+}
 const recent=[...snapshot.events,...candidates,...selected.values()].filter(e=>{
  const age=now-Date.parse(e.closedUtc);
- return age>=0&&age<=(e.type==="candidate"?600000:e.type==="prealert"?300000:1200000)&&!seen.has(e.id);
+ return telegramImportant(e)&&age>=0&&age<=(e.type==="candidate"?600000:e.type==="prealert"?300000:1200000)&&!seen.has(e.id);
 }).sort((a,b)=>Date.parse(b.closedUtc)-Date.parse(a.closedUtc));
 const header="BTC · Monitor táctico · Sin ejecución de órdenes";
 const quote="BTC/USD "+fmt(snapshot.prices.BTCUSD.data.price)+" ("+snapshot.prices.BTCUSD.data.source+"; "+localTime(snapshot.prices.BTCUSD.data.tradeUtc)+")\nBTC/USDT "+fmt(market)+" ("+snapshot.prices.BTCUSDT.data.source+"; "+localTime(snapshot.prices.BTCUSDT.data.tradeUtc)+")";
